@@ -248,8 +248,7 @@
             <datalist id="employeesList"></datalist>
             <button onclick="checkEmployeeStatus()">متابعة</button>
         </div>
-
-        <!-- قسم تسجيل الحضور -->
+                <!-- قسم تسجيل الحضور -->
         <div id="checkInSection" class="status-box">
             <p>مرحباً <strong id="displayNameIn"></strong>، تسجيل حضور يوم (<span id="todayDateIn"></span>):</p>
             <div class="form-group">
@@ -405,7 +404,6 @@
             return (diffMinutes / 60).toFixed(2);
         }
 
-        // فتح / إغلاق قائمة ملخص الجميع
         async function toggleAllSummary() {
             const summaryBox = document.getElementById('allSummaryContainer');
             if (!summaryBox.classList.contains('hidden')) {
@@ -419,7 +417,6 @@
             document.getElementById('allSummaryContainer').classList.add('hidden');
         }
 
-        // جلب وحساب إجمالي حضور وساعات كل الأشخاص
         async function loadAllEmployeesSummary() {
             try {
                 const res = await fetch(`${FIREBASE_URL}/attendance.json`);
@@ -445,7 +442,6 @@
                         });
                         grandTotal += personHours;
 
-                        // حالة الشخص اليوم
                         let todayStatusHTML = '<span class="badge-gray">لم يسجل اليوم</span>';
                         if (userDays[today]) {
                             if (userDays[today].checkOut) {
@@ -481,7 +477,6 @@
             }
         }
 
-        // فتح سجل شخص معين عند الضغط عليه من قائمة ملخص الجميع
         function openPersonFromSummary(name) {
             document.getElementById('empName').value = name;
             closeAllSummary();
@@ -577,4 +572,96 @@
 
             const hours = calculateHours(todayData.checkIn, checkOut);
 
-            const updat
+            const updatedRecord = {
+                ...todayData,
+                checkOut: checkOut,
+                hours: parseFloat(hours)
+            };
+
+            await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${today}.json`, {
+                method: 'PUT',
+                body: JSON.stringify(updatedRecord)
+            });
+
+            checkEmployeeStatus();
+            if (!document.getElementById('allSummaryContainer').classList.contains('hidden')) {
+                loadAllEmployeesSummary();
+            }
+        }
+
+        async function deleteSingleDay(date) {
+            const name = normalizeName(document.getElementById('empName').value);
+            const confirmDelete = confirm(`هل أنت متأكد من مسح سجل يوم (${date}) لـ ${name}؟`);
+            if (!confirmDelete) return;
+
+            await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${date}.json`, {
+                method: 'DELETE'
+            });
+
+            checkEmployeeStatus();
+            if (!document.getElementById('allSummaryContainer').classList.contains('hidden')) {
+                loadAllEmployeesSummary();
+            }
+        }
+
+        async function deleteAllHistory() {
+            const name = normalizeName(document.getElementById('empName').value);
+            const confirmDelete = confirm(`⚠️ تحذير: سيتم مسح جميع الأيام المسجلة لـ (${name}) نهائياً لبدء شهر جديد. هل أنت متأكد؟`);
+            if (!confirmDelete) return;
+
+            await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}.json`, {
+                method: 'DELETE'
+            });
+
+            loadRegisteredNames();
+            checkEmployeeStatus();
+            if (!document.getElementById('allSummaryContainer').classList.contains('hidden')) {
+                loadAllEmployeesSummary();
+            }
+        }
+
+        function renderHistory(name, data) {
+            const tbody = document.getElementById('historyTableBody');
+            tbody.innerHTML = '';
+            let totalHours = 0;
+            const dates = Object.keys(data).sort().reverse();
+
+            if (dates.length === 0) {
+                document.getElementById('historyContainer').classList.add('hidden');
+                return;
+            }
+
+            dates.forEach(date => {
+                const row = data[date];
+                const hrs = parseFloat(row.hours || 0);
+                const dayLabel = row.dayName || getArabicDayName(date);
+                totalHours += hrs;
+
+                const tr = `
+                    <tr>
+                        <td><strong>${dayLabel}</strong><br><small>${date}</small></td>
+                        <td>${row.checkIn || '-'}</td>
+                        <td>${row.checkOut || 'لم ينصرف بعد'}</td>
+                        <td><strong>${hrs > 0 ? hrs + ' س' : '-'}</strong></td>
+                        <td>
+                            <button class="delete-btn" onclick="deleteSingleDay('${date}')">مسح</button>
+                        </td>
+                    </tr>
+                `;
+                tbody.innerHTML += tr;
+            });
+
+            document.getElementById('historyName').innerText = name;
+            document.getElementById('totalAllHours').innerText = totalHours.toFixed(2);
+            document.getElementById('historyContainer').classList.remove('hidden');
+        }
+
+        initBanner();
+        loadRegisteredNames();
+
+        setInterval(() => {
+            initBanner();
+        }, 30000);
+    </script>
+</body>
+</html>
