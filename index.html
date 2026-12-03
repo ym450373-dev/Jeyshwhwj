@@ -30,7 +30,7 @@
 
         .container {
             width: 100%;
-            max-width: 780px;
+            max-width: 800px;
             background: var(--card);
             padding: 25px;
             border-radius: 12px;
@@ -160,6 +160,16 @@
             display: none;
         }
 
+        .today-progress-note {
+            background-color: #f0fdf4;
+            border: 1px solid #bbf7d0;
+            color: #166534;
+            padding: 10px;
+            border-radius: 6px;
+            margin-bottom: 12px;
+            font-size: 14px;
+        }
+
         .summary-bar {
             display: flex;
             justify-content: space-between;
@@ -188,6 +198,7 @@
             border-radius: 12px;
             font-size: 13px;
             font-weight: bold;
+            display: inline-block;
         }
 
         .badge-yellow {
@@ -197,6 +208,7 @@
             border-radius: 12px;
             font-size: 13px;
             font-weight: bold;
+            display: inline-block;
         }
 
         .badge-gray {
@@ -205,6 +217,17 @@
             padding: 4px 10px;
             border-radius: 12px;
             font-size: 13px;
+            display: inline-block;
+        }
+
+        .session-pill {
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-radius: 6px;
+            padding: 4px 8px;
+            margin: 3px 0;
+            font-size: 13px;
+            display: block;
         }
 
         .table-wrapper {
@@ -248,9 +271,10 @@
             <datalist id="employeesList"></datalist>
             <button onclick="checkEmployeeStatus()">متابعة</button>
         </div>
-                <!-- قسم تسجيل الحضور -->
+                <!-- قسم تسجيل الحضور (يدعم الفترة الأولى أو أي فترة إضافية في نفس اليوم) -->
         <div id="checkInSection" class="status-box">
-            <p>مرحباً <strong id="displayNameIn"></strong>، تسجيل حضور يوم (<span id="todayDateIn"></span>):</p>
+            <div id="previousSessionsNote" class="today-progress-note hidden"></div>
+            <p>مرحباً <strong id="displayNameIn"></strong>، تسجيل حضور <strong id="sessionLabelIn"></strong> ليوم (<span id="todayDateIn"></span>):</p>
             <div class="form-group">
                 <label for="checkInTime">موعد الحضور:</label>
                 <input type="time" id="checkInTime">
@@ -260,18 +284,12 @@
 
         <!-- قسم تسجيل الانصراف -->
         <div id="checkOutSection" class="status-box">
-            <p>مرحباً <strong id="displayNameOut"></strong>، تم تسجيل حضورك اليوم الساعة: <strong id="recordedInTime"></strong></p>
+            <p>مرحباً <strong id="displayNameOut"></strong>، تم تسجيل حضورك (<strong id="sessionLabelOut"></strong>) الساعة: <strong id="recordedInTime"></strong></p>
             <div class="form-group">
                 <label for="checkOutTime">موعد الانصراف:</label>
                 <input type="time" id="checkOutTime">
             </div>
             <button class="checkout-btn" onclick="saveCheckOut()">تأكيد الانصراف وحساب الساعات</button>
-        </div>
-
-        <!-- قسم الانتهاء لليوم -->
-        <div id="completedSection" class="status-box" style="background-color: #f0fdf4; border-color: #bbf7d0;">
-            <p>تم تسجيل حضورك وانصرافك لليوم بنجاح يا <strong id="displayNameDone"></strong> ✅</p>
-            <p>إجمالي ساعات عملك اليوم: <strong id="todayHours"></strong> ساعة</p>
         </div>
     </div>
 
@@ -318,9 +336,8 @@
                 <thead>
                     <tr>
                         <th>اليوم والتاريخ</th>
-                        <th>الحضور</th>
-                        <th>الانصراف</th>
-                        <th>الساعات</th>
+                        <th>فترات الحضور والانصراف</th>
+                        <th>إجمالي اليوم</th>
                         <th>إجراء</th>
                     </tr>
                 </thead>
@@ -348,6 +365,29 @@
             const [y, m, d] = dateString.split('-').map(Number);
             const dateObj = new Date(y, m - 1, d);
             return days[dateObj.getDay()];
+        }
+
+        // دالة موحدة لقراءة فترات اليوم سواء كانت بالنظام القديم أو الجديد
+        function normalizeDaySessions(dayObj) {
+            if (!dayObj) return [];
+            if (Array.isArray(dayObj.sessions)) {
+                return dayObj.sessions;
+            }
+            // التوافق مع الأيام المسجلة قبل التحديث
+            if (dayObj.checkIn) {
+                return [{
+                    checkIn: dayObj.checkIn,
+                    checkOut: dayObj.checkOut || null,
+                    hours: parseFloat(dayObj.hours || 0)
+                }];
+            }
+            return [];
+        }
+
+        // حساب إجمالي ساعات اليوم من كل فتراته
+        function getDayTotalHours(dayObj) {
+            const sessions = normalizeDaySessions(dayObj);
+            return sessions.reduce((sum, s) => sum + parseFloat(s.hours || 0), 0);
         }
 
         function initBanner() {
@@ -438,16 +478,21 @@
                         
                         let personHours = 0;
                         dates.forEach(d => {
-                            personHours += parseFloat(userDays[d].hours || 0);
+                            personHours += getDayTotalHours(userDays[d]);
                         });
                         grandTotal += personHours;
 
+                        // حالة الشخص اليوم
                         let todayStatusHTML = '<span class="badge-gray">لم يسجل اليوم</span>';
                         if (userDays[today]) {
-                            if (userDays[today].checkOut) {
-                                todayStatusHTML = `<span class="badge-green">انصرف (${userDays[today].hours} س)</span>`;
-                            } else {
-                                todayStatusHTML = `<span class="badge-yellow">حاضر من ${userDays[today].checkIn}</span>`;
+                            const todaySessions = normalizeDaySessions(userDays[today]);
+                            const todayHrs = getDayTotalHours(userDays[today]);
+                            const lastSession = todaySessions[todaySessions.length - 1];
+
+                            if (lastSession && !lastSession.checkOut) {
+                                todayStatusHTML = `<span class="badge-yellow">متواجد حالياً (من ${lastSession.checkIn})</span>`;
+                            } else if (todaySessions.length > 0) {
+                                todayStatusHTML = `<span class="badge-green">إجمالي اليوم: ${todayHrs.toFixed(2)} س (${todaySessions.length} فترة)</span>`;
                             }
                         }
 
@@ -497,26 +542,38 @@
             
             document.getElementById('checkInSection').style.display = 'none';
             document.getElementById('checkOutSection').style.display = 'none';
-            document.getElementById('completedSection').style.display = 'none';
 
             try {
                 const response = await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}.json`);
                 const data = await response.json() || {};
+                const todaySessions = normalizeDaySessions(data[today]);
+                const lastSession = todaySessions[todaySessions.length - 1];
 
-                if (!data[today]) {
-                    document.getElementById('displayNameIn').innerText = name;
-                    document.getElementById('todayDateIn').innerText = `${getArabicDayName(today)} ${today}`;
-                    document.getElementById('checkInTime').value = getCurrentTime();
-                    document.getElementById('checkInSection').style.display = 'block';
-                } else if (data[today] && !data[today].checkOut) {
+                // لو فيه فترة مفتوحة (سجل حضور ولسه منصرَفش) -> افتحله الانصراف
+                if (lastSession && !lastSession.checkOut) {
                     document.getElementById('displayNameOut').innerText = name;
-                    document.getElementById('recordedInTime').innerText = data[today].checkIn;
+                    document.getElementById('sessionLabelOut').innerText = `الفترة رقم ${todaySessions.length}`;
+                    document.getElementById('recordedInTime').innerText = lastSession.checkIn;
                     document.getElementById('checkOutTime').value = getCurrentTime();
                     document.getElementById('checkOutSection').style.display = 'block';
                 } else {
-                    document.getElementById('displayNameDone').innerText = name;
-                    document.getElementById('todayHours').innerText = data[today].hours;
-                    document.getElementById('completedSection').style.display = 'block';
+                    // مفيش فترة مفتوحة -> افتحله تسجيل حضور جديد (سواء أول مرة أو فترة جديدة)
+                    const nextSessionNum = todaySessions.length + 1;
+                    document.getElementById('displayNameIn').innerText = name;
+                    document.getElementById('sessionLabelIn').innerText = `الفترة رقم ${nextSessionNum}`;
+                    document.getElementById('todayDateIn').innerText = `${getArabicDayName(today)} ${today}`;
+                    document.getElementById('checkInTime').value = getCurrentTime();
+
+                    const noteEl = document.getElementById('previousSessionsNote');
+                    if (todaySessions.length > 0) {
+                        const prevTotal = getDayTotalHours(data[today]).toFixed(2);
+                        noteEl.innerHTML = `✅ تم تسجيل <strong>${todaySessions.length}</strong> فترة سابقة اليوم بإجمالي <strong>${prevTotal} ساعة</strong>. يمكنك تسجيل دخول لفترة جديدة بالأسفل:`;
+                        noteEl.classList.remove('hidden');
+                    } else {
+                        noteEl.classList.add('hidden');
+                    }
+
+                    document.getElementById('checkInSection').style.display = 'block';
                 }
 
                 renderHistory(name, data);
@@ -537,12 +594,24 @@
                 return;
             }
 
-            const record = {
-                date: today,
-                dayName: getArabicDayName(today),
+            const res = await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${today}.json`);
+            const existingDay = await res.json();
+            const sessions = normalizeDaySessions(existingDay);
+
+            // إضافة فترة حضور جديدة لليوم
+            sessions.push({
                 checkIn: checkIn,
                 checkOut: null,
                 hours: 0
+            });
+
+            const totalHours = sessions.reduce((sum, s) => sum + parseFloat(s.hours || 0), 0);
+
+            const record = {
+                date: today,
+                dayName: getArabicDayName(today),
+                sessions: sessions,
+                totalHours: parseFloat(totalHours.toFixed(2))
             };
 
             await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${today}.json`, {
@@ -568,14 +637,24 @@
             }
 
             const res = await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${today}.json`);
-            const todayData = await res.json();
+            const existingDay = await res.json();
+            const sessions = normalizeDaySessions(existingDay);
 
-            const hours = calculateHours(todayData.checkIn, checkOut);
+            if (sessions.length === 0) return;
+
+            // إغلاق آخر فترة مفتوحة وحساب ساعاتها
+            const lastIndex = sessions.length - 1;
+            const hrs = parseFloat(calculateHours(sessions[lastIndex].checkIn, checkOut));
+            sessions[lastIndex].checkOut = checkOut;
+            sessions[lastIndex].hours = hrs;
+
+            const totalHours = sessions.reduce((sum, s) => sum + parseFloat(s.hours || 0), 0);
 
             const updatedRecord = {
-                ...todayData,
-                checkOut: checkOut,
-                hours: parseFloat(hours)
+                date: today,
+                dayName: getArabicDayName(today),
+                sessions: sessions,
+                totalHours: parseFloat(totalHours.toFixed(2))
             };
 
             await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${today}.json`, {
@@ -591,7 +670,7 @@
 
         async function deleteSingleDay(date) {
             const name = normalizeName(document.getElementById('empName').value);
-            const confirmDelete = confirm(`هل أنت متأكد من مسح سجل يوم (${date}) لـ ${name}؟`);
+            const confirmDelete = confirm(`هل أنت متأكد من مسح سجل يوم (${date}) بالكامل لـ ${name}؟`);
             if (!confirmDelete) return;
 
             await fetch(`${FIREBASE_URL}/attendance/${encodeURIComponent(name)}/${date}.json`, {
@@ -623,7 +702,7 @@
         function renderHistory(name, data) {
             const tbody = document.getElementById('historyTableBody');
             tbody.innerHTML = '';
-            let totalHours = 0;
+            let grandMonthHours = 0;
             const dates = Object.keys(data).sort().reverse();
 
             if (dates.length === 0) {
@@ -633,16 +712,23 @@
 
             dates.forEach(date => {
                 const row = data[date];
-                const hrs = parseFloat(row.hours || 0);
+                const sessions = normalizeDaySessions(row);
+                const dayTotal = getDayTotalHours(row);
                 const dayLabel = row.dayName || getArabicDayName(date);
-                totalHours += hrs;
+                grandMonthHours += dayTotal;
+
+                // عرض كل فترات اليوم داخل الخانة
+                const sessionsHTML = sessions.map((s, idx) => {
+                    const outText = s.checkOut ? s.checkOut : '<span style="color:#d97706;">لم ينصرف بعد</span>';
+                    const hrsText = s.checkOut ? `(${s.hours} س)` : '';
+                    return `<span class="session-pill">فترة ${idx + 1}: <strong>${s.checkIn}</strong> ⬅️ <strong>${outText}</strong> ${hrsText}</span>`;
+                }).join('');
 
                 const tr = `
                     <tr>
                         <td><strong>${dayLabel}</strong><br><small>${date}</small></td>
-                        <td>${row.checkIn || '-'}</td>
-                        <td>${row.checkOut || 'لم ينصرف بعد'}</td>
-                        <td><strong>${hrs > 0 ? hrs + ' س' : '-'}</strong></td>
+                        <td>${sessionsHTML}</td>
+                        <td><strong style="color: var(--primary); font-size: 15px;">${dayTotal > 0 ? dayTotal.toFixed(2) + ' ساعة' : '-'}</strong></td>
                         <td>
                             <button class="delete-btn" onclick="deleteSingleDay('${date}')">مسح</button>
                         </td>
@@ -651,8 +737,8 @@
                 tbody.innerHTML += tr;
             });
 
-            document.getElementById('historyName').innerText = name;
-            document.getElementById('totalAllHours').innerText = totalHours.toFixed(2);
+         document.getElementById('historyName').innerText = name;
+            document.getElementById('totalAllHours').innerText = grandMonthHours.toFixed(2);
             document.getElementById('historyContainer').classList.remove('hidden');
         }
 
